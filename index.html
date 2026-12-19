@@ -1,0 +1,589 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Series de Fourier con tu voz</title>
+<style>
+  :root{
+    --bg:#0f1218; --panel:#171b24; --line:#2a3040; --text:#e6e9ef; --muted:#9aa3b5;
+    --orig:#5fb3ff; --recon:#ffb547; --accent:#7ee0a8; --danger:#ff6b6b;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--text);line-height:1.45}
+  header{padding:24px 20px 8px;max-width:1100px;margin:0 auto}
+  h1{margin:0 0 6px;font-size:1.6rem}
+  header p{margin:0;color:var(--muted);max-width:820px}
+  main{max-width:1100px;margin:0 auto;padding:12px 20px 60px;display:grid;gap:16px}
+  section{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px}
+  h2{margin:0 0 10px;font-size:1.05rem;display:flex;align-items:center;gap:8px}
+  .step{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--line);font-size:.8rem}
+  .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+  button,.filebtn{background:#232a38;color:var(--text);border:1px solid var(--line);border-radius:8px;padding:8px 14px;font-size:.95rem;cursor:pointer}
+  button:hover:not(:disabled),.filebtn:hover{border-color:#4a5570}
+  button:disabled{opacity:.4;cursor:not-allowed}
+  button.rec{background:#3a1f25;border-color:#6b2b35}
+  button.rec.on{background:var(--danger);color:#000}
+  button.play-o{border-color:var(--orig)} button.play-r{border-color:var(--recon)}
+  input[type=file]{display:none}
+  .muted{color:var(--muted);font-size:.9rem}
+  canvas{width:100%;display:block;background:#0b0e13;border-radius:8px;border:1px solid var(--line)}
+  .legend{display:flex;gap:16px;flex-wrap:wrap;font-size:.85rem;color:var(--muted);margin:6px 0}
+  .sw{display:inline-block;width:12px;height:3px;vertical-align:middle;margin-right:5px}
+  .slider-n{width:100%;accent-color:var(--recon)}
+  .bign{font-size:2rem;font-weight:700;color:var(--recon);font-variant-numeric:tabular-nums}
+  .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-top:10px}
+  .stat{background:#11151d;border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+  .stat b{display:block;font-size:1.1rem;font-variant-numeric:tabular-nums}
+  .stat span{font-size:.8rem;color:var(--muted)}
+  .bar{height:8px;background:#11151d;border-radius:4px;overflow:hidden;border:1px solid var(--line)}
+  .bar>div{height:100%;background:linear-gradient(90deg,#ff6b6b,#ffb547,#7ee0a8);width:0%}
+  label.inline{display:flex;gap:6px;align-items:center;font-size:.9rem}
+  select,input[type=number]{background:#11151d;color:var(--text);border:1px solid var(--line);border-radius:6px;padding:5px 8px;font-size:.9rem}
+  input[type=number]{width:110px}
+  .formula{font-family:"Cambria Math","Times New Roman",serif;font-size:1.1rem;background:#11151d;border-radius:8px;padding:8px 12px;display:inline-block;margin:6px 0}
+  details{margin-top:8px} summary{cursor:pointer;color:var(--muted)}
+  .hidden{display:none!important}
+  .two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  @media (max-width:760px){.two{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Series de Fourier con tu propia voz</h1>
+  <p>Graba un audio y reconstrúyelo sumando ondas sinusoidales una a una. Con el deslizador eliges cuántos términos de la serie usar (<b>n</b>) y escuchas cuándo el resultado empieza a parecerse al original. Infinitos términos no caben en un computador, pero sí un número finito que suena casi igual.</p>
+</header>
+
+<main>
+  <!-- 1. Grabación -->
+  <section>
+    <h2><span class="step">1</span> Graba o carga un audio</h2>
+    <div class="row">
+      <button id="btnRec" class="rec">● Grabar</button>
+      <label class="filebtn">📁 Cargar archivo<input type="file" id="fileIn" accept="audio/*"></label>
+      <button id="btnDemo">Usar señal de ejemplo</button>
+      <span id="recStatus" class="muted">Máximo 8 segundos. Habla, canta o silba.</span>
+    </div>
+    <p class="muted" style="margin:8px 0 0">El audio se convierte a mono a 16 000 Hz (frecuencias hasta 8 000 Hz, suficiente para la voz). Todo se procesa en tu navegador: nada se sube a ningún servidor.</p>
+  </section>
+
+  <div id="work" class="hidden" style="display:grid;gap:16px">
+    <!-- 2. Original -->
+    <section>
+      <h2><span class="step">2</span> Onda original</h2>
+      <div class="row" style="margin-bottom:8px">
+        <button id="playOrig" class="play-o">▶ Reproducir original</button>
+        <button id="stopAll">■ Detener</button>
+        <span id="origInfo" class="muted"></span>
+      </div>
+      <canvas id="cvOrig" height="140"></canvas>
+      <p class="muted" style="margin:6px 0 0">La franja resaltada es la ventana de zoom que se muestra abajo. Haz clic sobre la onda para moverla.</p>
+    </section>
+
+    <!-- 3. Slider -->
+    <section>
+      <h2><span class="step">3</span> Elige cuántos términos de la serie sumar</h2>
+      <div class="formula">x(t) ≈ a₀ + Σ<sub>k=1..n</sub> A<sub>k</sub> · cos(2π f<sub>k</sub> t + φ<sub>k</sub>)</div>
+      <div class="row" style="justify-content:space-between;margin-top:6px">
+        <div><span class="muted">n =</span> <span class="bign" id="nLabel">1</span> <span class="muted" id="nOf"></span></div>
+        <div class="row">
+          <button id="nMinus">−</button>
+          <input type="number" id="nInput" min="1" value="1">
+          <button id="nPlus">+</button>
+          <button id="nDouble">×2</button>
+          <button id="nHalf">÷2</button>
+        </div>
+      </div>
+      <input type="range" id="nSlider" class="slider-n" min="0" max="1000" value="0">
+      <div class="row muted" style="justify-content:space-between;font-size:.8rem"><span>1</span><span>escala logarítmica</span><span id="nMaxLabel"></span></div>
+
+      <div class="row" style="margin-top:10px">
+        <label class="inline">Orden de los términos:
+          <select id="mode">
+            <option value="amp">Por importancia (mayor amplitud primero)</option>
+            <option value="freq">Por frecuencia (serie clásica: f₁, f₂, f₃…)</option>
+          </select>
+        </label>
+        <span class="muted">Ir a la energía capturada:</span>
+        <button data-target="0.5">50 %</button>
+        <button data-target="0.9">90 %</button>
+        <button data-target="0.99">99 %</button>
+        <button data-target="0.999">99,9 %</button>
+      </div>
+
+      <div class="stats">
+        <div class="stat"><b id="stEnergy">–</b><span>energía capturada</span><div class="bar" style="margin-top:6px"><div id="stBar"></div></div></div>
+        <div class="stat"><b id="stSnr">–</b><span>relación señal/error (SNR)</span></div>
+        <div class="stat"><b id="stFmax">–</b><span>frecuencia más alta incluida</span></div>
+        <div class="stat"><b id="stVerdict">–</b><span>¿a qué suena?</span></div>
+      </div>
+      <details>
+        <summary>¿Qué significa cada modo?</summary>
+        <p class="muted">La grabación dura T segundos, así que la serie de Fourier usa frecuencias múltiplos de f₁ = 1/T (la «fundamental» de la ventana): f<sub>k</sub> = k/T. <br>
+        <b>Por frecuencia</b> es la suma parcial clásica: tomas los n primeros armónicos, desde los graves hacia los agudos. Con pocos términos solo oyes un murmullo grave; necesitas llegar a varios miles de Hz para entender la voz.<br>
+        <b>Por importancia</b> toma los n términos con mayor amplitud, sin importar su frecuencia. Es la misma serie, pero ordenada de otro modo; así se acerca mucho antes al original (así funcionan en parte el MP3 y otros compresores).<br>
+        Con todos los términos (n = máximo) la reconstrucción es exacta: en un computador la señal es discreta, así que la serie es finita.</p>
+      </details>
+    </section>
+
+    <!-- 4. Reconstrucción -->
+    <section>
+      <h2><span class="step">4</span> Reconstrucción con n términos</h2>
+      <div class="row" style="margin-bottom:8px">
+        <button id="playRecon" class="play-r">▶ Reproducir con n términos</button>
+        <button id="stopAll2">■ Detener</button>
+        <label class="inline"><input type="checkbox" id="normalize"> Normalizar volumen (con pocos términos suena muy bajo)</label>
+      </div>
+      <canvas id="cvRecon" height="140"></canvas>
+      <div class="legend"><span><i class="sw" style="background:var(--orig)"></i>original</span><span><i class="sw" style="background:var(--recon)"></i>suma de n términos</span></div>
+    </section>
+
+    <!-- 5. Zoom y componentes -->
+    <section>
+      <h2><span class="step">5</span> Zoom: cada onda de la serie y su suma</h2>
+      <div class="row" style="margin-bottom:8px">
+        <label class="inline">Ancho de la ventana:
+          <select id="zoomLen">
+            <option value="0.005">5 ms</option>
+            <option value="0.01">10 ms</option>
+            <option value="0.02">20 ms</option>
+            <option value="0.04" selected>40 ms</option>
+            <option value="0.1">100 ms</option>
+            <option value="0.25">250 ms</option>
+            <option value="1">1 s</option>
+          </select>
+        </label>
+        <label class="inline">Posición: <input type="range" id="zoomPos" min="0" max="1000" value="300" style="width:220px"></label>
+        <label class="inline">Ondas a mostrar:
+          <select id="nShow"><option>4</option><option selected>8</option><option>12</option><option>16</option></select>
+        </label>
+      </div>
+      <canvas id="cvSum" height="200"></canvas>
+      <div class="legend"><span><i class="sw" style="background:var(--orig)"></i>original</span><span><i class="sw" style="background:var(--recon)"></i>suma de los n términos</span></div>
+      <p class="muted" style="margin:10px 0 6px" id="compTitle">Componentes individuales:</p>
+      <canvas id="cvComp" height="400"></canvas>
+      <p class="muted" style="margin:6px 0 0">Todas las ondas usan la misma escala vertical, así se puede comparar cuánto aporta cada una. Sumándolas punto a punto (más las que no se muestran) se obtiene la curva naranja de arriba.</p>
+    </section>
+
+    <!-- 6. Espectro -->
+    <section>
+      <h2><span class="step">6</span> Espectro: qué frecuencias se están usando</h2>
+      <canvas id="cvSpec" height="180"></canvas>
+      <div class="legend"><span><i class="sw" style="background:#3b4458"></i>términos no incluidos</span><span><i class="sw" style="background:var(--recon)"></i>términos incluidos (n)</span></div>
+      <p class="muted" style="margin:6px 0 0">Cada punto horizontal es una frecuencia f<sub>k</sub> = k/T; la altura es su amplitud A<sub>k</sub> (en escala logarítmica, dB).</p>
+    </section>
+  </div>
+</main>
+
+<script>
+(() => {
+"use strict";
+const FS = 16000;          // frecuencia de muestreo de trabajo
+const MAX_SEC = 8;         // duración máxima
+const $ = id => document.getElementById(id);
+
+let actx = null;
+function ctx(){ if(!actx) actx = new (window.AudioContext||window.webkitAudioContext)(); return actx; }
+
+// ---------- Estado ----------
+let N = 0, len = 0;              // N = tamaño FFT (potencia de 2), len = muestras reales
+let x = null;                    // señal original (Float64Array N)
+let Xre = null, Xim = null;      // espectro
+let amp = null, phs = null;      // amplitud y fase de cada término k = 0..N/2
+let orderAmp = null;             // índices k (1..N/2) ordenados por amplitud
+let cumAmp = null, cumFreq = null, Etot = 0;
+let recon = null;                // reconstrucción (Float64Array N)
+let selected = null;             // Uint8Array N/2+1
+let n = 1, mode = "amp";
+let peak = 1;
+
+// ---------- FFT radix-2 ----------
+function fft(re, im, inverse){
+  const n = re.length;
+  for(let i=1,j=0;i<n;i++){
+    let bit = n>>1;
+    for(; j & bit; bit >>= 1) j ^= bit;
+    j ^= bit;
+    if(i<j){ let t=re[i];re[i]=re[j];re[j]=t; t=im[i];im[i]=im[j];im[j]=t; }
+  }
+  for(let size=2; size<=n; size<<=1){
+    const half=size>>1, ang=(inverse?2:-2)*Math.PI/size;
+    const wr=Math.cos(ang), wi=Math.sin(ang);
+    for(let i=0;i<n;i+=size){
+      let cr=1, ci=0;
+      for(let k=0;k<half;k++){
+        const a=i+k, b=a+half;
+        const tr=re[b]*cr-im[b]*ci, ti=re[b]*ci+im[b]*cr;
+        re[b]=re[a]-tr; im[b]=im[a]-ti; re[a]+=tr; im[a]+=ti;
+        const ncr=cr*wr-ci*wi; ci=cr*wi+ci*wr; cr=ncr;
+      }
+    }
+  }
+  if(inverse){ for(let i=0;i<n;i++){ re[i]/=n; im[i]/=n; } }
+}
+
+// ---------- Grabación ----------
+let recorder = null, chunks = [], recTimer = null, recStart = 0;
+$("btnRec").onclick = async () => {
+  if(recorder && recorder.state === "recording"){ recorder.stop(); return; }
+  try{
+    const stream = await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:true}});
+    chunks = [];
+    recorder = new MediaRecorder(stream);
+    recorder.ondataavailable = e => { if(e.data.size) chunks.push(e.data); };
+    recorder.onstop = async () => {
+      clearInterval(recTimer);
+      stream.getTracks().forEach(t=>t.stop());
+      $("btnRec").classList.remove("on"); $("btnRec").textContent = "● Grabar de nuevo";
+      $("recStatus").textContent = "Procesando…";
+      const blob = new Blob(chunks, {type: recorder.mimeType || "audio/webm"});
+      try{ await loadArrayBuffer(await blob.arrayBuffer()); }
+      catch(err){ $("recStatus").textContent = "No se pudo decodificar la grabación: "+err.message; }
+    };
+    recorder.start();
+    recStart = performance.now();
+    $("btnRec").classList.add("on"); $("btnRec").textContent = "■ Detener grabación";
+    recTimer = setInterval(() => {
+      const s = (performance.now()-recStart)/1000;
+      $("recStatus").textContent = `Grabando… ${s.toFixed(1)} s / ${MAX_SEC} s`;
+      if(s >= MAX_SEC) recorder.stop();
+    }, 100);
+  }catch(err){
+    $("recStatus").textContent = "No se pudo acceder al micrófono ("+err.message+"). Puedes cargar un archivo o usar la señal de ejemplo.";
+  }
+};
+
+$("fileIn").onchange = async e => {
+  const f = e.target.files[0]; if(!f) return;
+  $("recStatus").textContent = "Procesando "+f.name+"…";
+  try{ await loadArrayBuffer(await f.arrayBuffer()); }
+  catch(err){ $("recStatus").textContent = "No se pudo leer el archivo: "+err.message; }
+};
+
+$("btnDemo").onclick = () => {
+  // vocal sintética con vibrato y un "silbido" final
+  const L = Math.round(FS*2.5);
+  // integra la fase correctamente para el vibrato
+  let ph = new Float64Array(26); const s2 = new Float32Array(L);
+  for(let i=0;i<L;i++){
+    const t=i/FS, f0 = 140 + 8*Math.sin(2*Math.PI*5*t) + 30*t;
+    const env = Math.min(1, t*8) * Math.min(1,(2.5-t)*6);
+    let v=0;
+    for(let h=1;h<=25;h++){
+      const fh=f0*h; ph[h]+=2*Math.PI*fh/FS;
+      const formant = Math.exp(-(((fh-700)/300)**2)) + 0.6*Math.exp(-(((fh-1200)/300)**2)) + 0.25*Math.exp(-(((fh-2600)/400)**2));
+      if(fh<FS/2) v += (formant+0.02)/Math.sqrt(h) * Math.sin(ph[h]);
+    }
+    s2[i]=0.25*env*v;
+  }
+  $("recStatus").textContent = "Señal de ejemplo: una vocal sintética de 2,5 s con vibrato.";
+  setSignal(s2);
+};
+
+async function loadArrayBuffer(ab){
+  const decoded = await ctx().decodeAudioData(ab);
+  const dur = Math.min(decoded.duration, MAX_SEC);
+  const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+  const off = new OAC(1, Math.max(1, Math.round(dur*FS)), FS);
+  const src = off.createBufferSource(); src.buffer = decoded; src.connect(off.destination); src.start();
+  const rendered = await off.startRendering();
+  const data = rendered.getChannelData(0);
+  // recortar silencios al inicio/fin
+  let a=0, b=data.length-1, thr=0.01;
+  let mx=0; for(let i=0;i<data.length;i++) mx=Math.max(mx,Math.abs(data[i]));
+  thr = Math.max(0.003, mx*0.02);
+  while(a<b && Math.abs(data[a])<thr) a++;
+  while(b>a && Math.abs(data[b])<thr) b--;
+  a=Math.max(0,a-800); b=Math.min(data.length-1,b+800);
+  const s = data.slice(a,b+1);
+  if(s.length < 400){ $("recStatus").textContent = "El audio parece vacío o demasiado corto. Intenta de nuevo."; return; }
+  $("recStatus").textContent = `Audio listo: ${(s.length/FS).toFixed(2)} s (silencios recortados).`;
+  setSignal(s);
+}
+
+// ---------- Análisis ----------
+function setSignal(s){
+  stopAll();
+  len = s.length;
+  N = 1; while(N < len) N <<= 1;
+  x = new Float64Array(N); for(let i=0;i<len;i++) x[i]=s[i];
+  Xre = Float64Array.from(x); Xim = new Float64Array(N);
+  fft(Xre, Xim, false);
+  const H = N/2;
+  amp = new Float64Array(H+1); phs = new Float64Array(H+1);
+  const energy = new Float64Array(H+1);
+  for(let k=0;k<=H;k++){
+    const m = Math.hypot(Xre[k],Xim[k]);
+    amp[k] = (k===0||k===H) ? m/N : 2*m/N;
+    phs[k] = Math.atan2(Xim[k],Xre[k]);
+    energy[k] = (k===0||k===H) ? m*m : 2*m*m;
+  }
+  Etot = 0; for(let k=1;k<=H;k++) Etot += energy[k];
+  const idx = new Int32Array(H); for(let i=0;i<H;i++) idx[i]=i+1;
+  orderAmp = Int32Array.from(Array.from(idx).sort((p,q)=>amp[q]-amp[p]));
+  cumAmp = new Float64Array(H+1); cumFreq = new Float64Array(H+1);
+  for(let i=1;i<=H;i++){ cumAmp[i]=cumAmp[i-1]+energy[orderAmp[i-1]]; cumFreq[i]=cumFreq[i-1]+energy[i]; }
+  peak = 0; for(let i=0;i<len;i++) peak = Math.max(peak, Math.abs(x[i]));
+  peak = peak || 1;
+
+  $("work").classList.remove("hidden");
+  $("nMaxLabel").textContent = H.toLocaleString("es");
+  $("nInput").max = H;
+  $("origInfo").textContent = `${(len/FS).toFixed(2)} s · ${len.toLocaleString("es")} muestras · T de la serie = ${(N/FS).toFixed(3)} s (rellenado a ${N.toLocaleString("es")} muestras) · f₁ = ${(FS/N).toFixed(3)} Hz`;
+  // valor inicial: 50 % de la energía
+  setN(nForEnergy(0.5));
+  drawOrig();
+}
+
+function nForEnergy(frac){
+  const cum = mode==="amp"?cumAmp:cumFreq, H=N/2, goal=frac*Etot;
+  let lo=1, hi=H;
+  while(lo<hi){ const m=(lo+hi)>>1; if(cum[m]>=goal) hi=m; else lo=m+1; }
+  return lo;
+}
+
+function selectedList(){
+  // lista de k incluidos (k>=1)
+  if(mode==="amp") return orderAmp.subarray(0,n);
+  const a = new Int32Array(n); for(let i=0;i<n;i++) a[i]=i+1; return a;
+}
+
+function reconstruct(){
+  const H=N/2, re=new Float64Array(N), im=new Float64Array(N);
+  selected = new Uint8Array(H+1);
+  re[0]=Xre[0]; // a0 (componente continua) siempre incluida
+  const list = selectedList();
+  for(const k of list){
+    selected[k]=1;
+    re[k]=Xre[k]; im[k]=Xim[k];
+    if(k!==H){ re[N-k]=Xre[k]; im[N-k]=-Xim[k]; }
+  }
+  fft(re, im, true);
+  recon = re;
+}
+
+// ---------- Slider ----------
+const H = () => N/2;
+function sliderToN(v){ return Math.max(1, Math.round(Math.exp(Math.log(H())*v/1000))); }
+function nToSlider(nn){ return Math.round(1000*Math.log(nn)/Math.log(H())); }
+
+let pending = false;
+function setN(nn, fromSlider){
+  n = Math.max(1, Math.min(H(), Math.round(nn)));
+  if(!fromSlider) $("nSlider").value = nToSlider(n);
+  $("nInput").value = n;
+  $("nLabel").textContent = n.toLocaleString("es");
+  $("nOf").textContent = `de ${H().toLocaleString("es")} términos posibles`;
+  if(!pending){ pending=true; requestAnimationFrame(()=>{ pending=false; update(); }); }
+}
+$("nSlider").oninput = e => setN(sliderToN(+e.target.value), true);
+$("nInput").onchange = e => setN(+e.target.value);
+$("nMinus").onclick = () => setN(n-1);
+$("nPlus").onclick = () => setN(n+1);
+$("nDouble").onclick = () => setN(n*2);
+$("nHalf").onclick = () => setN(n/2);
+$("mode").onchange = e => { mode=e.target.value; setN(n); };
+document.querySelectorAll("button[data-target]").forEach(b => b.onclick = () => setN(nForEnergy(+b.dataset.target)));
+$("zoomLen").onchange = () => { drawOrig(); drawZoom(); };
+$("zoomPos").oninput = () => { drawOrig(); drawZoom(); };
+$("nShow").onchange = drawZoom;
+$("normalize").onchange = () => { if(playingRecon) playRecon(); };
+
+function update(){
+  reconstruct();
+  const cum = mode==="amp"?cumAmp:cumFreq;
+  const frac = Etot>0 ? cum[n]/Etot : 1;
+  let errE=0, sigE=0;
+  for(let i=0;i<len;i++){ const d=x[i]-recon[i]; errE+=d*d; sigE+=x[i]*x[i]; }
+  const snr = errE<=1e-20 ? Infinity : 10*Math.log10(sigE/errE);
+  let fmax = 0;
+  if(mode==="freq") fmax = n*FS/N; else { const l=selectedList(); for(const k of l) if(k>fmax) fmax=k; fmax*=FS/N; }
+  $("stEnergy").textContent = (frac*100).toFixed(frac>0.999?3:1)+" %";
+  $("stBar").style.width = (frac*100)+"%";
+  $("stSnr").textContent = isFinite(snr) ? snr.toFixed(1)+" dB" : "∞ (exacta)";
+  $("stFmax").textContent = fmax.toFixed(fmax<100?2:0)+" Hz";
+  let v;
+  if(!isFinite(snr) || snr>40) v="Prácticamente idéntico";
+  else if(snr>20) v="Muy parecido al original";
+  else if(snr>10) v="Reconocible, con algo de ruido";
+  else if(snr>4) v="Se intuye, pero distorsionado";
+  else if(snr>1) v="Apenas un esbozo";
+  else v="Todavía no se parece";
+  $("stVerdict").textContent = v;
+  drawRecon(); drawZoom(); drawSpec();
+  if(playingRecon) playRecon(true);
+}
+
+// ---------- Dibujo ----------
+function prep(cv){
+  const dpr = window.devicePixelRatio||1, w = cv.clientWidth, h = +cv.getAttribute("height");
+  if(cv.width !== Math.round(w*dpr) || cv.height !== Math.round(h*dpr)){ cv.width=Math.round(w*dpr); cv.height=Math.round(h*dpr); cv.style.height=h+"px"; }
+  const g = cv.getContext("2d"); g.setTransform(dpr,0,0,dpr,0,0); g.clearRect(0,0,w,h);
+  return {g,w,h};
+}
+function css(v){ return getComputedStyle(document.documentElement).getPropertyValue(v).trim(); }
+
+function drawEnvelope(g, data, w, h, color, scale, alpha){
+  const mid=h/2, spp=len/w;
+  g.fillStyle=color; g.globalAlpha=alpha??1;
+  for(let px=0;px<w;px++){
+    const a=Math.floor(px*spp), b=Math.min(len, Math.floor((px+1)*spp)+1);
+    let mn=Infinity,mx=-Infinity;
+    for(let i=a;i<b;i++){ const v=data[i]; if(v<mn)mn=v; if(v>mx)mx=v; }
+    if(mn===Infinity) continue;
+    const y1=mid - mx/scale*mid*0.95, y2=mid - mn/scale*mid*0.95;
+    g.fillRect(px, y1, 1, Math.max(1,y2-y1));
+  }
+  g.globalAlpha=1;
+}
+function zoomRange(){
+  const wlen = Math.min(len, Math.round(+$("zoomLen").value*FS));
+  const start = Math.round((len-wlen)*(+$("zoomPos").value/1000));
+  return [start, wlen];
+}
+function drawOrig(){
+  if(!x) return;
+  const {g,w,h} = prep($("cvOrig"));
+  const [s,wl] = zoomRange();
+  g.fillStyle="rgba(255,255,255,.07)"; g.fillRect(s/len*w,0,Math.max(2,wl/len*w),h);
+  g.strokeStyle="#2a3040"; g.beginPath(); g.moveTo(0,h/2); g.lineTo(w,h/2); g.stroke();
+  drawEnvelope(g, x, w, h, css("--orig"), peak);
+  timeAxis(g,w,h,len/FS);
+}
+function timeAxis(g,w,h,dur){
+  g.fillStyle="#6b7487"; g.font="10px system-ui";
+  const step = dur>4?1:dur>1.5?0.5:dur>0.5?0.1:dur>0.1?0.02:dur>0.02?0.005:0.001;
+  for(let t=step;t<dur;t+=step){ const px=t/dur*w; g.fillRect(px,h-4,1,4); g.fillText(fmtT(t), px+2, h-6); }
+}
+function fmtT(t){ return t>=1? t.toFixed(1)+" s" : (t*1000).toFixed(t<0.01?1:0)+" ms"; }
+
+$("cvOrig").onclick = e => {
+  const r=e.currentTarget.getBoundingClientRect(), f=(e.clientX-r.left)/r.width;
+  const [,wl]=zoomRange(); const s=f*len-wl/2;
+  $("zoomPos").value = Math.max(0,Math.min(1000, Math.round(1000*s/Math.max(1,len-wl))));
+  drawOrig(); drawZoom();
+};
+
+function drawRecon(){
+  const {g,w,h} = prep($("cvRecon"));
+  g.strokeStyle="#2a3040"; g.beginPath(); g.moveTo(0,h/2); g.lineTo(w,h/2); g.stroke();
+  drawEnvelope(g, x, w, h, css("--orig"), peak, 0.35);
+  drawEnvelope(g, recon, w, h, css("--recon"), peak, 0.9);
+  timeAxis(g,w,h,len/FS);
+}
+
+function drawLine(g, f, count, w, top, hh, scale, color, lw){
+  g.strokeStyle=color; g.lineWidth=lw||1.5; g.beginPath();
+  const mid=top+hh/2, steps=Math.min(Math.max(count,2), w*2);
+  for(let j=0;j<steps;j++){
+    const i = j*(count-1)/(steps-1);
+    const px = j/(steps-1)*w, y = mid - f(i)/scale*hh/2*0.92;
+    j?g.lineTo(px,y):g.moveTo(px,y);
+  }
+  g.stroke();
+}
+
+function drawZoom(){
+  if(!recon) return;
+  const [s,wl] = zoomRange();
+  // escala vertical del zoom
+  let zp=0; for(let i=s;i<s+wl;i++){ zp=Math.max(zp,Math.abs(x[i]),Math.abs(recon[i])); }
+  zp = zp||1;
+  { const {g,w,h} = prep($("cvSum"));
+    g.strokeStyle="#2a3040"; g.lineWidth=1; g.beginPath(); g.moveTo(0,h/2); g.lineTo(w,h/2); g.stroke();
+    const interp = arr => i => { const a=Math.floor(i), f=i-a; return arr[s+a]*(1-f)+(arr[s+Math.min(a+1,wl-1)]||0)*f; };
+    drawLine(g, interp(x), wl, w, 0, h, zp, css("--orig"), 1.5);
+    drawLine(g, interp(recon), wl, w, 0, h, zp, css("--recon"), 2);
+    g.fillStyle="#9aa3b5"; g.font="12px system-ui";
+    g.fillText(`Ventana ${fmtT(s/FS)} – ${fmtT((s+wl)/FS)}   ·   suma de ${n.toLocaleString("es")} términos`, 8, 16);
+  }
+  // componentes
+  const nShow = +$("nShow").value;
+  const list = Array.from(selectedList()).sort((p,q)=>amp[q]-amp[p]).slice(0,nShow);
+  if(mode==="freq") list.sort((p,q)=>p-q);
+  const rowH = 52, cv=$("cvComp");
+  cv.setAttribute("height", Math.max(1,list.length)*rowH);
+  const {g,w} = prep(cv);
+  const sc = Math.max(...list.map(k=>amp[k]), 1e-12);
+  $("compTitle").textContent = n<=nShow
+    ? `Las ${list.length} ondas incluidas (${mode==="freq"?"ordenadas por frecuencia":"de mayor a menor amplitud"}):`
+    : `Las ${list.length} ondas de mayor amplitud entre las ${n.toLocaleString("es")} incluidas:`;
+  const colors=["#ff8a8a","#ffb547","#ffe066","#9be37a","#5fe3c0","#5fb3ff","#9d8cff","#e08cff"];
+  list.forEach((k,r)=>{
+    const top=r*rowH;
+    g.strokeStyle="#20263a"; g.lineWidth=1; g.beginPath(); g.moveTo(0,top+rowH/2); g.lineTo(w,top+rowH/2); g.stroke();
+    if(r) { g.fillStyle="#20263a"; g.fillRect(0,top,w,1); }
+    const A=amp[k], ph=phs[k], om=2*Math.PI*k/N;
+    g.save(); g.beginPath(); g.rect(0,top,w,rowH); g.clip();
+    // onda exacta: dibujo con alta resolución
+    g.strokeStyle=colors[r%colors.length]; g.lineWidth=1.5; g.beginPath();
+    const steps=Math.round(w*2);
+    for(let j=0;j<=steps;j++){
+      const i = s + j/steps*wl, px=j/steps*w;
+      const y = top+rowH/2 - A*Math.cos(om*i+ph)/sc*rowH/2*0.85;
+      j?g.lineTo(px,y):g.moveTo(px,y);
+    }
+    g.stroke(); g.restore();
+    g.fillStyle="rgba(15,18,24,.8)"; g.fillRect(4,top+4,250,16);
+    g.fillStyle="#cfd5e2"; g.font="11px system-ui";
+    g.fillText(`k = ${k}   f = ${(k*FS/N).toFixed(1)} Hz   A = ${A.toExponential(2)}`, 8, top+16);
+  });
+}
+
+function drawSpec(){
+  const {g,w,h} = prep($("cvSpec"));
+  const Hh=N/2, fMaxShow=FS/2, padB=16;
+  let mx=0; for(let k=1;k<=Hh;k++) mx=Math.max(mx,amp[k]);
+  const dbMin=-90, toY = a => { const db=20*Math.log10(a/mx+1e-12); return (h-padB) * Math.min(1, Math.max(0, db/dbMin)); };
+  for(let px=0;px<w;px++){
+    const a=Math.max(1,Math.floor(px/w*Hh)), b=Math.min(Hh, Math.floor((px+1)/w*Hh));
+    let m=0, ms=0;
+    for(let k=a;k<=b;k++){ if(amp[k]>m)m=amp[k]; if(selected[k] && amp[k]>ms) ms=amp[k]; }
+    if(m>0){ g.fillStyle="#3b4458"; const y=toY(m); g.fillRect(px,y,1,h-padB-y); }
+    if(ms>0){ g.fillStyle=css("--recon"); const y=toY(ms); g.fillRect(px,y,1,h-padB-y); }
+  }
+  g.fillStyle="#6b7487"; g.font="10px system-ui";
+  for(let f=1000; f<fMaxShow; f+=1000){ const px=f/fMaxShow*w; g.fillRect(px,h-padB,1,4); g.fillText((f/1000)+" kHz",px+2,h-3); }
+  g.fillText("0 dB", 4, 10); g.fillText("-90 dB", 4, h-padB-3);
+}
+window.addEventListener("resize", () => { if(x){ drawOrig(); drawRecon(); drawZoom(); drawSpec(); } });
+
+// ---------- Reproducción ----------
+let srcNode = null, playingRecon = false, playStart=0, playOffset=0;
+function stopAll(){
+  if(srcNode){ srcNode.onended=null; try{srcNode.stop();}catch(e){} srcNode=null; }
+  playingRecon=false;
+  $("playRecon") && ($("playRecon").textContent="▶ Reproducir con n términos");
+  $("playOrig") && ($("playOrig").textContent="▶ Reproducir original");
+}
+function playData(data, scale, onEnd, offset){
+  const c = ctx(); if(c.state==="suspended") c.resume();
+  const buf = c.createBuffer(1, len, FS), ch = buf.getChannelData(0);
+  for(let i=0;i<len;i++) ch[i] = Math.max(-1, Math.min(1, data[i]*scale));
+  const src = c.createBufferSource(); src.buffer=buf; src.connect(c.destination);
+  src.onended = () => { if(srcNode===src){ srcNode=null; onEnd(); } };
+  src.start(0, offset||0); srcNode=src; playStart=c.currentTime-(offset||0);
+}
+$("playOrig").onclick = () => {
+  stopAll();
+  playData(x, 0.9/peak > 1 ? Math.min(0.9/peak, 4) : 1, stopAll);
+  $("playOrig").textContent="▶ Reproduciendo original…";
+};
+function playRecon(keepPos){
+  let offset = 0;
+  if(keepPos && srcNode){ offset = (ctx().currentTime - playStart) % (len/FS); }
+  if(srcNode){ srcNode.onended=null; try{srcNode.stop();}catch(e){} srcNode=null; }
+  $("playOrig").textContent="▶ Reproducir original";
+  let scale = 0.9/peak > 1 ? Math.min(0.9/peak, 4) : 1;  // misma ganancia que el original
+  if($("normalize").checked){ let p=0; for(let i=0;i<len;i++) p=Math.max(p,Math.abs(recon[i])); scale = p>0? 0.9/p : 1; }
+  playingRecon = true;
+  playData(recon, scale, stopAll, offset);
+  $("playRecon").textContent="▶ Reproduciendo (n = "+n.toLocaleString("es")+")…";
+}
+$("playRecon").onclick = () => playRecon(false);
+$("stopAll").onclick = stopAll;
+$("stopAll2").onclick = stopAll;
+})();
+</script>
+</body>
+</html>
