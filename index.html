@@ -416,7 +416,8 @@ function update(){
 
 // ---------- Dibujo ----------
 function prep(cv){
-  const dpr = window.devicePixelRatio||1, w = cv.clientWidth, h = +cv.getAttribute("height");
+  if(!cv.dataset.h) cv.dataset.h = cv.getAttribute("height");
+  const dpr = window.devicePixelRatio||1, w = cv.clientWidth, h = +cv.dataset.h;
   if(cv.width !== Math.round(w*dpr) || cv.height !== Math.round(h*dpr)){ cv.width=Math.round(w*dpr); cv.height=Math.round(h*dpr); cv.style.height=h+"px"; }
   const g = cv.getContext("2d"); g.setTransform(dpr,0,0,dpr,0,0); g.clearRect(0,0,w,h);
   return {g,w,h};
@@ -502,7 +503,7 @@ function drawZoom(){
   const list = Array.from(selectedList()).sort((p,q)=>amp[q]-amp[p]).slice(0,nShow);
   if(mode==="freq") list.sort((p,q)=>p-q);
   const rowH = 52, cv=$("cvComp");
-  cv.setAttribute("height", Math.max(1,list.length)*rowH);
+  cv.dataset.h = Math.max(1,list.length)*rowH;
   const {g,w} = prep(cv);
   const sc = Math.max(...list.map(k=>amp[k]), 1e-12);
   $("compTitle").textContent = n<=nShow
